@@ -951,6 +951,79 @@ def _render_backfill_controls(update_disabled: bool) -> None:
             st.error(str(exc))
 
 
+def _render_api_diag_controls() -> None:
+    """국토부 API 원본에서 단지명·면적·사이트 인식 여부 확인 (데이터 저장 없음)."""
+    lawd_codes = _as_list(config.LAWD_CD)
+    st.markdown("**🔍 국토부 단지명 확인**")
+    st.caption(
+        "국토부 원본 거래에서 단지 이름·면적이 어떻게 들어오는지, "
+        "사이트가 인식하는지 확인합니다. 데이터는 저장하지 않습니다."
+    )
+    lawd = st.selectbox(
+        "지역(구)",
+        lawd_codes,
+        format_func=_region_name,
+        key="diag_lawd",
+    )
+    dong_kw = st.text_input("법정동 (포함)", value="방배동", key="diag_dong")
+    name_kw = st.text_input("단지명 키워드 (포함, 띄어쓰기 무시)", value="디에이치", key="diag_name")
+    n_months = st.slider("최근 몇 개월", 1, 12, 3, key="diag_months")
+    kinds = st.multiselect(
+        "구분",
+        ["매매", "전월세", "분양권"],
+        default=["매매", "전월세", "분양권"],
+        key="diag_kinds",
+    )
+    st.caption(f"API 호출 약 {n_months * max(len(kinds), 1)}회 이상 · 수십 초~수 분 걸릴 수 있습니다.")
+    if st.button("🔍 확인", use_container_width=True, disabled=not kinds, key="diag_btn"):
+        from api_diagnostics import diagnose_complex_names
+        from data_service import generate_month_range
+
+        months = generate_month_range("201401", end=pd.Timestamp.now().to_pydatetime())[-n_months:]
+        bar = st.progress(0.0)
+        try:
+            summary, errors = diagnose_complex_names(
+                str(lawd),
+                months,
+                dong_keyword=dong_kw,
+                name_keyword=name_kw,
+                kinds=list(kinds),
+                service_key=validate_service_key(),
+                progress=lambda r, m: bar.progress(min(max(r, 0.0), 1.0), text=m),
+            )
+            st.session_state["api_diag_result"] = {
+                "summary": summary,
+                "errors": errors,
+                "query": f"{_region_name(str(lawd))} · {dong_kw or '전체 동'} · '{name_kw or '전체'}' · "
+                f"{months[0][:4]}.{months[0][4:]}~{months[-1][:4]}.{months[-1][4:]} · {', '.join(kinds)}",
+            }
+            st.rerun()
+        except Exception as exc:
+            st.error(str(exc))
+
+
+def _render_api_diag_result() -> None:
+    """메인 화면 상단 — 국토부 단지명 확인 결과."""
+    result = st.session_state.get("api_diag_result")
+    if not result:
+        return
+    with st.expander(f"🔍 국토부 단지명 확인 결과 — {result['query']}", expanded=True):
+        summary = result["summary"]
+        if summary is None or summary.empty:
+            st.info("조건에 맞는 국토부 거래가 없습니다. (해당 기간에 신고된 거래가 없거나 이름·동이 다릅니다)")
+        else:
+            st.dataframe(summary, hide_index=True, use_container_width=True)
+            st.caption(
+                "사이트 처리 — 인식(OO평): 그래프에 표시 · 단지명 불일치: 이름이 달라 수집 단계에서 제외 · "
+                "면적 제외: 추적 평형이 아닌 면적. 분양권 거래는 사이트가 수집하지 않습니다."
+            )
+        for err in result.get("errors") or []:
+            st.warning(f"조회 실패 — {err}")
+        if st.button("결과 닫기", key="diag_close"):
+            st.session_state.pop("api_diag_result", None)
+            st.rerun()
+
+
 def _render_sidebar_danger_zone() -> None:
     """사이드바 하단 — 시스템 관리 expander (전체 재수집)."""
     _init_incremental_update_session()
@@ -958,6 +1031,8 @@ def _render_sidebar_danger_zone() -> None:
 
     with st.sidebar.expander("⚠️ 시스템 관리", expanded=False):
         _render_backfill_controls(update_disabled)
+        st.divider()
+        _render_api_diag_controls()
         st.divider()
         st.warning(
             "주의: 기존 캐시를 모두 지우고 전체 데이터를 처음부터 다시 수집합니다. "
@@ -2040,6 +2115,7 @@ def main() -> None:
     _reset_ui_session_if_selection_policy_changed()
 
     _init_incremental_update_session()
+    _render_api_diag_result()
 
     db_revision = _db_revision_key()
     sale_status = _get_sale_cache_status(db_revision)
