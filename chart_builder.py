@@ -22,6 +22,35 @@ LINE_WIDTH = 1.5
 MARKER_SIZE = 4
 
 
+_LINE_DASHES = ("solid", "dash", "dot")
+
+
+def _series_styles(labels: list[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """차트라벨별 (색, 선 모양) — 단지별 고정 색(config.COMPLEX_COLORS), 같은 단지 평형은 선 모양으로 구분."""
+    try:
+        import config
+
+        fixed = dict(getattr(config, "COMPLEX_COLORS", {}) or {})
+    except Exception:
+        fixed = {}
+    palette = px.colors.qualitative.Plotly
+    colors: dict[str, str] = {}
+    dashes: dict[str, str] = {}
+    per_apt_count: dict[str, int] = {}
+    unknown_idx = 0
+    for label in labels:
+        apt = label.rsplit(" (", 1)[0] if " (" in label else label
+        if apt in fixed:
+            colors[label] = fixed[apt]
+        else:
+            colors[label] = palette[unknown_idx % len(palette)]
+            unknown_idx += 1
+        n = per_apt_count.get(apt, 0)
+        dashes[label] = _LINE_DASHES[n % len(_LINE_DASHES)]
+        per_apt_count[apt] = n + 1
+    return colors, dashes
+
+
 def _manwon_to_eok_str(manwon: float) -> str:
     return f"{float(manwon) / MANWON_PER_EOK:.1f}억"
 
@@ -165,8 +194,7 @@ def build_price_chart(
     plot_df = plot_df.dropna(subset=["거래금액(만원)", LINE_X_COL])
 
     fig = go.Figure()
-    palette = px.colors.qualitative.Plotly
-    series_colors = {label: palette[idx % len(palette)] for idx, label in enumerate(labels)}
+    series_colors, series_dashes = _series_styles(labels)
 
     for idx, label in enumerate(labels):
         sub = plot_df.loc[plot_df["차트라벨"] == label].sort_values(LINE_X_COL)
@@ -181,7 +209,7 @@ def build_price_chart(
                 mode="lines+markers",
                 name=display_name,
                 hoverinfo="skip",
-                line=dict(width=LINE_WIDTH, color=color),
+                line=dict(width=LINE_WIDTH, color=color, dash=series_dashes[label]),
                 marker=dict(
                     size=MARKER_SIZE,
                     color=color,
