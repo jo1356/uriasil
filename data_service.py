@@ -309,6 +309,9 @@ def is_area_in_collection_whitelist(
         return assign_dh_bangbae_pyeong_group(m2) is not None
     if is_leadersone_apartment(dong_s, apt_s):
         return assign_leadersone_pyeong_group(m2) is not None
+    custom = custom_area_complex(dong_s, apt_s)
+    if custom:
+        return match_custom_area_rule(custom, m2) is not None
 
     for rule in getattr(config, "COLLECTION_AREA_WHITELIST", []):
         if rule.get("kind") != "standard":
@@ -659,6 +662,31 @@ def _match_leadersone_rule(area_m2: float) -> tuple[str, str] | None:
     return None
 
 
+def custom_area_complex(dong: str, apt: str) -> dict | None:
+    """CUSTOM_AREA_COMPLEXES 단지 판별 — 법정동 포함 + 단지명(공백 무시) 정확 일치."""
+    apt_norm = re.sub(r"\s+", "", _safe_str(apt))
+    if not apt_norm:
+        return None
+    for complex_ in getattr(config, "CUSTOM_AREA_COMPLEXES", []) or []:
+        if str(complex_.get("dong", "")) not in str(dong):
+            continue
+        names = [*complex_.get("api_names", []), complex_.get("label", "")]
+        if apt_norm in {re.sub(r"\s+", "", str(n)) for n in names if n}:
+            return complex_
+    return None
+
+
+def match_custom_area_rule(complex_: dict, area_m2: float) -> tuple[str, str] | None:
+    """(내부 평형그룹, UI 표기) — 규칙 밖 면적은 None."""
+    m2 = _parse_area_m2(area_m2)
+    if m2 is None:
+        return None
+    for group, lo, hi, disp in complex_.get("rules", []):
+        if float(lo) <= m2 < float(hi):
+            return str(group), str(disp)
+    return None
+
+
 def assign_leadersone_pyeong_group(area_m2: float) -> str | None:
     rule = _match_leadersone_rule(area_m2)
     return rule[0] if rule else None
@@ -708,6 +736,10 @@ def area_m2_to_pyeong_string(
     if is_leadersone_apartment(dong_s, apt_s):
         rule = _match_leadersone_rule(m2)
         return rule[1] if rule else None
+    custom = custom_area_complex(dong_s, apt_s)
+    if custom:
+        rule = match_custom_area_rule(custom, m2)
+        return rule[1] if rule else None
 
     if 57.0 <= m2 < 63.0:
         return "24평"
@@ -730,6 +762,10 @@ def _group_for_display_pyeong(
     """UI 평형 문자열 → 평형그룹. 리더스원 29평은 삼부 29평(34평형)과 달리 24평형."""
     if is_leadersone_apartment(dong, apt):
         return assign_leadersone_pyeong_group(area_m2)
+    custom = custom_area_complex(dong, apt)
+    if custom:
+        rule = match_custom_area_rule(custom, area_m2)
+        return rule[0] if rule else None
     return pyeong_string_to_group(display_pyeong)
 
 
@@ -758,6 +794,10 @@ def assign_pyeong_group_from_m2(
         return assign_sinhyundai_pyeong_group(area_m2)
     if is_leadersone_apartment(dong, apt):
         return assign_leadersone_pyeong_group(area_m2)
+    custom = custom_area_complex(dong, apt)
+    if custom:
+        rule = match_custom_area_rule(custom, area_m2)
+        return rule[0] if rule else None
     m2 = _parse_area_m2(area_m2)
     if m2 is None:
         return None
@@ -839,6 +879,10 @@ def is_allowed_area_m2(
         return False
     if is_leadersone_apartment(dong, apt):
         return assign_leadersone_pyeong_group(m2) == group
+    custom = custom_area_complex(dong, apt)
+    if custom:
+        rule = match_custom_area_rule(custom, m2)
+        return rule is not None and rule[0] == group
     for label, lo, hi in AREA_M2_STRICT_RULES:
         if label == group:
             return lo <= m2 < hi
@@ -1855,6 +1899,10 @@ def filter_by_targets(df: pd.DataFrame, targets: list[TargetDict]) -> pd.DataFra
         if display_name == str(getattr(config, "SINBANPO2_LABEL", "신반포2차")):
             chunk["아파트"] = display_name
         if display_name == str(getattr(config, "DH_BANGBAE_LABEL", "디에이치 방배")):
+            chunk["아파트"] = display_name
+        if display_name in {
+            str(c.get("label", "")) for c in getattr(config, "CUSTOM_AREA_COMPLEXES", []) or []
+        }:
             chunk["아파트"] = display_name
         pieces.append(chunk)
     return pd.concat(pieces, ignore_index=True) if pieces else df.iloc[0:0].copy()
