@@ -1,14 +1,25 @@
 name: Keep Streamlit App Awake
 on:
   schedule:
-    - cron: '0 */6 * * *'
+    # 매시간 23분 — GitHub가 예약 실행을 일부 건너뛰어도 Streamlit 수면 기준(약 12시간)보다 짧게 유지
+    - cron: '23 * * * *'
   workflow_dispatch:
+
+permissions:
+  # 공개 저장소는 60일간 활동이 없으면 예약 워크플로가 자동 비활성화됨 → 실행 때마다 스스로 재활성화
+  actions: write
+  contents: read
 
 jobs:
   wake-up:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
+      - name: Keep this workflow enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keep-alive.yml/enable"
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
@@ -25,6 +36,17 @@ jobs:
           cat <<'EOF' > wake.js
           const { chromium } = require('playwright');
           const APP_URL = 'https://j26budrqowyhtnqnpbjf59.streamlit.app/';
+          const APP_TITLE = /아파트 실거래가 대시보드/;
+
+          async function appVisible(page) {
+            // Streamlit 앱은 iframe 안에서 렌더링될 수 있어 모든 프레임에서 제목을 찾음
+            for (const frame of page.frames()) {
+              try {
+                if (await frame.getByText(APP_TITLE).count() > 0) return true;
+              } catch (e) {}
+            }
+            return false;
+          }
 
           async function run() {
             const browser = await chromium.launch();
@@ -35,7 +57,6 @@ jobs:
 
             let btn = page.getByRole('button', { name: /get this app back up/i });
             let count = await btn.count();
-
             if (count === 0) {
               btn = page.locator('text=/get this app back up/i');
               count = await btn.count();
@@ -44,13 +65,22 @@ jobs:
             if (count > 0) {
               console.log('App is asleep. Clicking wake button.');
               await btn.first().click({ timeout: 10000 });
-              await page.waitForTimeout(15000);
-              console.log('Wake button clicked.');
             } else {
-              console.log('App already awake.');
+              console.log('App is not showing the sleep page.');
             }
 
+            // 대시보드 제목이 보일 때까지 최대 3분 대기 (깨운 직후 부팅 시간 포함)
+            const deadline = Date.now() + 180000;
+            while (Date.now() < deadline) {
+              if (await appVisible(page)) {
+                console.log('Dashboard is up.');
+                await browser.close();
+                return;
+              }
+              await page.waitForTimeout(10000);
+            }
             await browser.close();
+            throw new Error('Dashboard title not visible within 3 minutes');
           }
 
           run().catch(function (err) {
