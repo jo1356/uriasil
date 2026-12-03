@@ -26,13 +26,14 @@ _LINE_DASHES = ("solid", "dash", "dot")
 
 
 def _series_styles(labels: list[str]) -> tuple[dict[str, str], dict[str, str]]:
-    """차트라벨별 (색, 선 모양) — 단지별 고정 색(config.COMPLEX_COLORS), 같은 단지 평형은 선 모양으로 구분."""
+    """차트라벨별 (색, 선 모양) — 평형 전용 색(SERIES_COLORS) → 단지 고정 색(COMPLEX_COLORS), 그 외 같은 단지 평형은 선 모양으로 구분."""
     try:
         import config
 
         fixed = dict(getattr(config, "COMPLEX_COLORS", {}) or {})
+        per_series = dict(getattr(config, "SERIES_COLORS", {}) or {})
     except Exception:
-        fixed = {}
+        fixed, per_series = {}, {}
     palette = px.colors.qualitative.Plotly
     colors: dict[str, str] = {}
     dashes: dict[str, str] = {}
@@ -40,6 +41,11 @@ def _series_styles(labels: list[str]) -> tuple[dict[str, str], dict[str, str]]:
     unknown_idx = 0
     for label in labels:
         apt = label.rsplit(" (", 1)[0] if " (" in label else label
+        if label in per_series:
+            # 분리 평형 전용 색 — 같은 단지 다른 평형과 색으로 구분 (실선)
+            colors[label] = per_series[label]
+            dashes[label] = "solid"
+            continue
         if apt in fixed:
             colors[label] = fixed[apt]
         else:
