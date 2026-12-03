@@ -84,7 +84,12 @@ PYEONG_STRING_TO_GROUP: dict[str, str] = {
     "25평": "24평형",
     "32평": "34평형",
 }
-ALLOWED_DISPLAY_PYEONG = frozenset(PYEONG_STRING_TO_GROUP.keys())
+# UI 평형 문자열 허용 목록 — 단지별 면적 규칙(CUSTOM_AREA_COMPLEXES)의 표기 포함
+ALLOWED_DISPLAY_PYEONG = frozenset(PYEONG_STRING_TO_GROUP.keys()) | frozenset(
+    str(rule[3])
+    for complex_ in getattr(config, "CUSTOM_AREA_COMPLEXES", []) or []
+    for rule in complex_.get("rules", [])
+)
 
 # 초정밀 전용면적(㎡) 구간 — [min, max) 만 허용, 그 외 전부 삭제
 # 24평형: 59㎡ 내외 | 34평형: 84㎡ 내외 (32평 70~74㎡ 등 완전 차단)
